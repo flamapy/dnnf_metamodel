@@ -36,8 +36,16 @@ class FmToDDNNF(ModelToModel):
 
     def transform(self) -> DDNNFModel:
         clause_set = ClauseSet.from_feature_model(self.source_model, cnf_method=self.cnf_method)
-        clauses = [list(clause) for clause in clause_set.clauses]
-        var_count = max((abs(literal) for clause in clauses for literal in clause), default=1)
+        raw_clauses = [list(clause) for clause in clause_set.clauses]
+        # Taken before filtering, so a variable that only occurs in a tautology stays declared
+        # (as a free variable) in the DIMACS header.
+        var_count = max((abs(literal) for clause in raw_clauses for literal in clause), default=1)
+        # d4 aborts on clauses with a repeated literal or with both x and -x. Dropping
+        # tautologies and repeated literals keeps the set of models unchanged.
+        clauses = [
+            sorted(set(clause), key=abs) for clause in raw_clauses
+            if not any(-literal in clause for literal in clause)
+        ]
 
         dimacs_fd, dimacs_path = tempfile.mkstemp(suffix='.cnf', prefix='flamapy_dnnf_')
         with os.fdopen(dimacs_fd, 'w') as dimacs_file:

@@ -145,3 +145,55 @@ def test_availability_follows_locate_d4(monkeypatch, tmp_path):
     assert importlib.reload(plugin).MANIFEST.available is True
     monkeypatch.undo()
     importlib.reload(plugin)
+
+
+# The encoder writes `A => A | B` as the tautology (-A, A, B) and `A => B | B` with a repeated
+# literal; d4 aborts on both (flamapy/dnnf_metamodel#1).
+_REDUNDANT_UVL = """features
+    Root {abstract}
+        optional
+            A
+            B
+            C
+constraints
+    A => A | B
+    A => B | B
+"""
+
+
+def _read_dimacs(path):
+    with open(path) as dimacs:
+        header = dimacs.readline().split()
+        clauses = [[int(lit) for lit in line.split()[:-1]] for line in dimacs if line.strip()]
+    return int(header[2]), int(header[3]), clauses
+
+
+def _count_models(var_count, clauses):
+    return sum(
+        all(any((lit > 0) == bits[abs(lit) - 1] for lit in clause) for clause in clauses)
+        for bits in product((False, True), repeat=var_count)
+    )
+
+
+@pytest.mark.parametrize('method', ['distributive', 'tseytin'])
+def test_dimacs_has_no_repeated_literals_or_tautologies(method):
+    """Without d4: the DIMACS handed to d4 is clean and has the same models as the encoding."""
+    fm = _fm(_REDUNDANT_UVL)
+    raw = [list(c) for c in ClauseSet.from_feature_model(fm, cnf_method=method).clauses]
+    assert any(len(c) != len(set(c)) or any(-lit in c for lit in c) for c in raw)
+
+    model = FmToDDNNF(fm, cnf_method=method).transform()
+    var_count, clause_count, clauses = _read_dimacs(model.dimacs_path)
+    assert clause_count == len(clauses)
+    assert var_count == max(abs(lit) for c in raw for lit in c)
+    for clause in clauses:
+        assert len(clause) == len(set(clause))
+        assert not any(-lit in clause for lit in clause)
+    assert _count_models(var_count, clauses) == _count_models(var_count, raw)
+
+
+@requires_d4
+def test_count_with_redundant_clauses():
+    fm = _fm(_REDUNDANT_UVL)
+    model = FmToDDNNF(fm).transform()
+    assert DDNNFConfigurationsNumber().execute(model).get_result() == _exact_count(fm)

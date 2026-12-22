@@ -23,13 +23,29 @@ def _d4_available() -> bool:
 
 _D4_AVAILABLE = _d4_available()
 
+# Costs are estimated milliseconds from the 2026-12-20 calibration: 1,597 models (the SoSyM
+# benchmark corpus plus betty synthetic models, 3-18,616 features) on Linux, 300 s cap per step.
+# Each value is the 90th percentile of its size bin, counting a failure as the cap, and never
+# decreases with the size; the failure curves give the share of the bin that did not finish.
+# d4 compiles and counts in every operation, so its time is in the operation curves; building the
+# model only writes the CNF.
 MANIFEST = PluginManifest(
     name='dnnf',
+    calibration='2026-12-20',
     extension='dnnf',
     available=_D4_AVAILABLE,
     unavailable_reason='the d4 compiler is not installed (set FLAMAPY_D4_PATH or put d4 on PATH)',
     supported_level=LanguageLevel(MajorLevel.BOOLEAN, {MinorLevel.GROUP_CARDINALITY}),
+    transformation_cost_curve=((25, 1), (50, 2), (100, 3), (200, 6), (500, 24), (2000, 120),
+                               (5000, 130), (10000, 460), (18616, 1700)),
     operations={
-        'configurations_number': OperationCapability(cost=80),
+        'satisfiable': OperationCapability(
+            cost_curve=((25, 22), (100, 23), (200, 29), (500, 42), (1000, 270), (2000, 6200),
+                        (5000, 290000), (18616, 300000)),
+            failure_curve=((1000, 0.0), (2000, 0.01), (5000, 0.1), (18616, 0.27))),
+        'configurations_number': OperationCapability(
+            cost_curve=((100, 22), (200, 27), (500, 35), (1000, 210), (2000, 6100),
+                        (5000, 290000), (18616, 300000)),
+            failure_curve=((1000, 0.0), (2000, 0.01), (5000, 0.1), (18616, 0.27))),
     },
 )

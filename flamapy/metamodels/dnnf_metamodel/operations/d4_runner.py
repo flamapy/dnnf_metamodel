@@ -1,11 +1,10 @@
 import os
 import re
-import subprocess
 import tempfile
 from typing import Iterable
 
 from flamapy.core.exceptions import FlamaException
-from flamapy.metamodels.dnnf_metamodel.models import locate_d4
+from flamapy.metamodels.dnnf_metamodel.models import run_d4
 
 # d4 prints the exact model count on a solution line, e.g. "s 1904"; the count is unbounded so
 # it is parsed as an arbitrary-precision Python int.
@@ -34,12 +33,8 @@ def d4_model_count_with(dimacs_path: str, literals: Iterable[int]) -> int:
 
 def d4_model_count(dimacs_path: str) -> int:
     """Run d4 in exact model-counting mode over a DIMACS file and return the count."""
-    d4 = locate_d4()
-    completed = subprocess.run(
-        [d4, dimacs_path, '-mc'],
-        check=True, capture_output=True, text=True,
-    )
-    match = _COUNT_LINE.search(completed.stdout)
+    output = run_d4(dimacs_path)
+    match = _COUNT_LINE.search(output)
     if match is None:
-        raise FlamaException(f'Could not parse a model count from d4 output:\n{completed.stdout}')
+        raise FlamaException(f'Could not parse a model count from d4 output:\n{output}')
     return int(match.group(1))

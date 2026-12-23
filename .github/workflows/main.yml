@@ -52,11 +52,22 @@ jobs:
         run: |
           mypy -p flamapy
   pytest:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.14"]  # the oldest and the newest supported
+        d4: [x86_64-linux]
+        sha256: [a70fddf2bd369bbee169851912f44469e64072223b64c5f7c1a65ed4679f4df2]
+        include:
+          - os: windows-latest
+            python-version: "3.14"
+            d4: x86_64-windows
+            sha256: 5f8d5d780bf7318752891e11121173b0da872ae3f893f0d8fb5ca2f1717c6ade
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python ${{ matrix.python-version }}
@@ -70,6 +81,14 @@ jobs:
           pip install "git+https://github.com/flamapy/fm_metamodel@${FM_METAMODEL_REF}"
           pip install .
           pip install pytest
-      - name: Running test
+      - name: Install d4
         run: |
+          curl -fsSL --retry 3 -o d4.zip "https://github.com/practical-kc/d4v2/releases/download/2.3.2/d4-${{ matrix.d4 }}.zip"
+          echo "${{ matrix.sha256 }} *d4.zip" | sha256sum -c
+          unzip -q d4.zip -d d4
+      - name: Running test
+        env:
+          FLAMAPY_REQUIRE_D4: "1"  # a missing d4 fails the tests instead of skipping them
+        run: |
+          export FLAMAPY_D4_PATH="$PWD/d4/bin/d4${{ runner.os == 'Windows' && '.exe' || '' }}"
           python -m pytest

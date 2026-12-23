@@ -1,10 +1,9 @@
 import os
-import subprocess
 import tempfile
 
 from flamapy.core.transformations import ModelToModel
 from flamapy.metamodels.fm_metamodel.models import ClauseSet, DEFAULT_CNF_METHOD, FeatureModel
-from flamapy.metamodels.dnnf_metamodel.models import DDNNFModel, locate_d4
+from flamapy.metamodels.dnnf_metamodel.models import DDNNFModel, run_d4
 
 
 class FmToDDNNF(ModelToModel):
@@ -63,12 +62,7 @@ class FmToDDNNF(ModelToModel):
         if self.compile:
             nnf_fd, nnf_path = tempfile.mkstemp(suffix='.nnf', prefix='flamapy_dnnf_')
             os.close(nnf_fd)
-            d4 = locate_d4()
-            # d4 compiles the CNF to a d-DNNF and dumps it to nnf_path.
-            subprocess.run(
-                [d4, dimacs_path, '-dDNNF', f'-out={nnf_path}'],
-                check=True, capture_output=True, text=True,
-            )
+            run_d4(dimacs_path, nnf_path)
             model.nnf_path = nnf_path
 
         return model

@@ -1,7 +1,8 @@
 """Tests for the d-DNNF (d4) metamodel.
 
 d4 is a native binary with no PyPI distribution, so these tests are skipped unless d4 is
-available (on PATH or via FLAMAPY_D4_PATH). When present, exact counts are checked against an
+available (on PATH or via FLAMAPY_D4_PATH). With FLAMAPY_REQUIRE_D4 set, as in the CI, they
+run anyway, and fail if d4 is missing. When present, exact counts are checked against an
 oracle brute-forced from fm_metamodel's solver-agnostic ClauseSet (no SAT plugin needed).
 """
 import os
@@ -41,8 +42,9 @@ def _valid_configs(fm: FeatureModel) -> set:
 def _exact_count(fm: FeatureModel) -> int:
     return len(_valid_configs(fm))
 
-_D4_AVAILABLE = bool(os.environ.get('FLAMAPY_D4_PATH') or shutil.which('d4'))
-requires_d4 = pytest.mark.skipif(not _D4_AVAILABLE, reason='the d4 compiler is not installed')
+_USE_D4 = any((os.environ.get('FLAMAPY_REQUIRE_D4'), os.environ.get('FLAMAPY_D4_PATH'),
+               shutil.which('d4')))
+requires_d4 = pytest.mark.skipif(not _USE_D4, reason='the d4 compiler is not installed')
 
 _UVL = """features
     Root {abstract}
@@ -206,29 +208,59 @@ def test_count_with_redundant_clauses():
     assert DDNNFConfigurationsNumber().execute(model).get_result() == _exact_count(fm)
 
 
-# Counts by brute force and prints as d4 does. It refuses what d4 aborts on.
+# Counts by brute force and prints as d4 does. It refuses what d4 aborts on, and the options of
+# the other version.
 _FAKE_D4 = """#!{python}
 import sys
 from itertools import product
-with open(sys.argv[1]) as dimacs:
+options = sys.argv[1:]
+if options == ['--help']:
+    sys.exit(print({help!r}))
+path = options.pop({position})
+assert options == {options}, options
+with open(path) as dimacs:
     _, _, variables, count = dimacs.readline().split()
     clauses = [[int(x) for x in line.split()[:-1]] for line in dimacs if line.strip()]
 assert int(count) == len(clauses) and all(len({{abs(x) for x in c}}) == len(c) for c in clauses)
 print('s', sum(all(any((x > 0) == bits[abs(x) - 1] for x in c) for c in clauses)
                for bits in product((False, True), repeat=int(variables))))
 """
+_FAKE_VERSIONS = {
+    'stand-in': {'help': 'USAGE: d4 <input-file> [options]', 'position': 0, 'options': ['-mc']},
+    'stand-in v2': {'help': '-m [ --method ] arg', 'position': 1,
+                    'options': ['--input', '--method', 'counting']},
+}
+no_scripts = pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in for d4 is a script')
 
 
-@pytest.fixture(params=['stand-in', pytest.param('d4', marks=requires_d4)])
+@pytest.fixture(params=[*(pytest.param(name, marks=no_scripts) for name in _FAKE_VERSIONS),
+                        pytest.param('d4', marks=requires_d4)])
 def d4(request, monkeypatch, tmp_path):
-    if request.param == 'stand-in':
+    if request.param in _FAKE_VERSIONS:
         fake = tmp_path / 'd4'
-        fake.write_text(_FAKE_D4.format(python=sys.executable), encoding='utf-8')
+        fake.write_text(_FAKE_D4.format(python=sys.executable, **_FAKE_VERSIONS[request.param]),
+                        encoding='utf-8')
         fake.chmod(0o755)
         monkeypatch.setenv('FLAMAPY_D4_PATH', str(fake))
 
 
-@pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in for d4 is a script')
+@requires_d4
+def test_compile_writes_the_ddnnf():
+    model = FmToDDNNF(_fm(_UVL), compile=True).transform()
+    with open(model.nnf_path, encoding='utf-8') as nnf:
+        assert any(line.startswith('t ') for line in nnf)  # the node "true"
+
+
+@no_scripts
+def test_the_error_of_d4_is_shown(monkeypatch, tmp_path):
+    fake = tmp_path / 'd4'
+    fake.write_text('#!/bin/sh\necho "Library not loaded" >&2\nexit 3\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv('FLAMAPY_D4_PATH', str(fake))
+    with pytest.raises(FlamaException, match='exit code 3:\nLibrary not loaded'):
+        DDNNFSatisfiable().execute(FmToDDNNF(_fm(_UVL)).transform())
+
+
 @pytest.mark.parametrize('full', [False, True])
 def test_count_from_a_partial_configuration(d4, full):
     fm = _fm(_GROUP_UVL)

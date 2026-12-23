@@ -6,11 +6,14 @@ oracle brute-forced from fm_metamodel's solver-agnostic ClauseSet (no SAT plugin
 """
 import os
 import shutil
+import sys
 import tempfile
 from itertools import product
 
 import pytest
 
+from flamapy.core.exceptions import FlamaException
+from flamapy.metamodels.configuration_metamodel.models.configuration import Configuration
 from flamapy.metamodels.fm_metamodel.transformations import UVLReader
 from flamapy.metamodels.fm_metamodel.models import FeatureModel, ClauseSet
 from flamapy.metamodels.dnnf_metamodel.transformations import FmToDDNNF
@@ -20,8 +23,8 @@ from flamapy.metamodels.dnnf_metamodel.operations import (
 )
 
 
-def _exact_count(fm: FeatureModel) -> int:
-    """Exact configuration count by brute-forcing the ClauseSet CNF (no SAT backend)."""
+def _valid_configs(fm: FeatureModel) -> set:
+    """The configurations, by brute-forcing the ClauseSet CNF (no SAT backend)."""
     clause_set = ClauseSet.from_feature_model(fm)
     name_of = {vid: name for name, vid in clause_set.variables.items()}
     var_ids = sorted({abs(lit) for clause in clause_set.clauses for lit in clause}
@@ -32,7 +35,11 @@ def _exact_count(fm: FeatureModel) -> int:
         if all(any((lit > 0) == assignment[abs(lit)] for lit in clause)
                for clause in clause_set.clauses):
             configs.add(frozenset(name_of[v] for v in var_ids if assignment[v] and v in name_of))
-    return len(configs)
+    return configs
+
+
+def _exact_count(fm: FeatureModel) -> int:
+    return len(_valid_configs(fm))
 
 _D4_AVAILABLE = bool(os.environ.get('FLAMAPY_D4_PATH') or shutil.which('d4'))
 requires_d4 = pytest.mark.skipif(not _D4_AVAILABLE, reason='the d4 compiler is not installed')
@@ -197,3 +204,58 @@ def test_count_with_redundant_clauses():
     fm = _fm(_REDUNDANT_UVL)
     model = FmToDDNNF(fm).transform()
     assert DDNNFConfigurationsNumber().execute(model).get_result() == _exact_count(fm)
+
+
+# Counts by brute force and prints as d4 does. It refuses what d4 aborts on.
+_FAKE_D4 = """#!{python}
+import sys
+from itertools import product
+with open(sys.argv[1]) as dimacs:
+    _, _, variables, count = dimacs.readline().split()
+    clauses = [[int(x) for x in line.split()[:-1]] for line in dimacs if line.strip()]
+assert int(count) == len(clauses) and all(len({{abs(x) for x in c}}) == len(c) for c in clauses)
+print('s', sum(all(any((x > 0) == bits[abs(x) - 1] for x in c) for c in clauses)
+               for bits in product((False, True), repeat=int(variables))))
+"""
+
+
+@pytest.fixture(params=['stand-in', pytest.param('d4', marks=requires_d4)])
+def d4(request, monkeypatch, tmp_path):
+    if request.param == 'stand-in':
+        fake = tmp_path / 'd4'
+        fake.write_text(_FAKE_D4.format(python=sys.executable), encoding='utf-8')
+        fake.chmod(0o755)
+        monkeypatch.setenv('FLAMAPY_D4_PATH', str(fake))
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the stand-in for d4 is a script')
+@pytest.mark.parametrize('full', [False, True])
+def test_count_from_a_partial_configuration(d4, full):
+    fm = _fm(_GROUP_UVL)
+    configs = _valid_configs(fm)
+    model = FmToDDNNF(fm).transform()
+    with open(model.dimacs_path, encoding='utf-8') as dimacs:
+        before = dimacs.read()
+    for elements in ({}, {'A': True}, {'A': False, 'D': True}, {'A': False, 'B': False},
+                     {'A': True, 'B': True}, {'A': True, 'B': True, 'C': True}, {'Root': True},
+                     {'Root': False}, {'Root': True, 'A': True}, {'Root': True, 'D': True},
+                     {'Root': False, 'A': True}, {'A': False, 'B': False, 'C': False}):
+        partial = Configuration(elements)
+        partial.set_full(full)
+        selected = {name for name, value in elements.items() if value}
+        expected = sum(
+            selected == config if full else
+            all((name in config) == value for name, value in elements.items())
+            for config in configs)
+        operation = DDNNFConfigurationsNumber()
+        operation.set_partial_configuration(partial)
+        assert operation.execute(model).get_result() == expected, elements
+    with open(model.dimacs_path, encoding='utf-8') as dimacs:
+        assert dimacs.read() == before
+
+
+def test_an_unknown_feature_in_the_partial_configuration():
+    operation = DDNNFConfigurationsNumber()
+    operation.set_partial_configuration(Configuration({'Z': True}))
+    with pytest.raises(FlamaException, match='not in the model: Z'):
+        operation.execute(FmToDDNNF(_fm(_UVL)).transform())

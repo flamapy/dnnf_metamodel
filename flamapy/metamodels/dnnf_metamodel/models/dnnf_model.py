@@ -51,10 +51,15 @@ def run_d4(dimacs_path: str, nnf_path: Optional[str] = None) -> str:
     """Run d4 on a DIMACS file and return what it prints: it counts the models or, given
     ``nnf_path``, writes the compiled d-DNNF there."""
     d4 = locate_d4()
-    if _is_d4_v2(d4):
+    version_2 = _is_d4_v2(d4)
+    if version_2:
         arguments = ['--input', dimacs_path, '--method']
         arguments += ['counting'] if nnf_path is None else [
             'ddnnf-compiler', '--dump-ddnnf', nnf_path]
+        if sys.platform == 'win32':
+            # The Windows build of 2.3.2 stops, without an error, when it partitions the formula.
+            # The answers are the same without partitioning, but some models take much longer.
+            arguments += ['--partitioning-heuristic', 'none']
     else:
         arguments = [dimacs_path]
         arguments += ['-mc'] if nnf_path is None else ['-dDNNF', f'-out={nnf_path}']
@@ -63,6 +68,8 @@ def run_d4(dimacs_path: str, nnf_path: Optional[str] = None) -> str:
     if completed.returncode != 0:
         raise FlamaException(f'd4 ({d4}) failed with exit code {completed.returncode}:\n'
                              f'{completed.stderr.strip() or completed.stdout.strip()}')
+    if version_2 and 'Final time' not in completed.stdout:  # its last line
+        raise FlamaException(f'd4 ({d4}) stopped before finishing:\n{completed.stdout.strip()}')
     return completed.stdout
 
 

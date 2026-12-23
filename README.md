@@ -29,6 +29,9 @@ export FLAMAPY_D4_PATH=/path/to/bin/d4   # Windows: set it to ...\bin\d4.exe
 macOS may block programs downloaded with a browser. `xattr -dr com.apple.quarantine <folder>`,
 with the extracted folder, allows it.
 
+On Windows the plugin turns off the partitioning step of d4, which makes its 2.3.2 build stop
+halfway. The answers are the same, but some models take much longer.
+
 The [original d4](https://github.com/crillab/d4) works too, and the plugin recognises which one is
 installed. It has to be compiled, and it includes PaToH, a library that is free only for
 non-commercial research use.

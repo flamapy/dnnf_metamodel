@@ -224,6 +224,7 @@ with open(path) as dimacs:
 assert int(count) == len(clauses) and all(len({{abs(x) for x in c}}) == len(c) for c in clauses)
 print('s', sum(all(any((x > 0) == bits[abs(x) - 1] for x in c) for c in clauses)
                for bits in product((False, True), repeat=int(variables))))
+print('c Final time: 0')
 """
 _FAKE_VERSIONS = {
     'stand-in': {'help': 'USAGE: d4 <input-file> [options]', 'position': 0, 'options': ['-mc']},
@@ -249,6 +250,17 @@ def test_compile_writes_the_ddnnf():
     model = FmToDDNNF(_fm(_UVL), compile=True).transform()
     with open(model.nnf_path, encoding='utf-8') as nnf:
         assert any(line.startswith('t ') for line in nnf)  # the node "true"
+
+
+@no_scripts
+def test_a_d4_that_stops_halfway_is_an_error(monkeypatch, tmp_path):
+    """The Windows build of d4 2.3.2 can end with exit code 0 before writing its answer."""
+    fake = tmp_path / 'd4'
+    fake.write_text('#!/bin/sh\necho "c --method"\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv('FLAMAPY_D4_PATH', str(fake))
+    with pytest.raises(FlamaException, match='stopped before finishing'):
+        FmToDDNNF(_fm(_UVL), compile=True).transform()
 
 
 @no_scripts

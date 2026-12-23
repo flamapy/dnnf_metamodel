@@ -52,6 +52,7 @@ jobs:
         run: |
           mypy -p flamapy
   pytest:
+    name: pytest (${{ matrix.os }}, ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -85,7 +86,7 @@ jobs:
         run: |
           curl -fsSL --retry 3 -o d4.zip "https://github.com/practical-kc/d4v2/releases/download/2.3.2/d4-${{ matrix.d4 }}.zip"
           echo "${{ matrix.sha256 }} *d4.zip" | sha256sum -c
-          unzip -q d4.zip -d d4
+          ${{ runner.os == 'Windows' && '7z x -od4' || 'unzip -q -d d4' }} d4.zip
       - name: Running test
         env:
           FLAMAPY_REQUIRE_D4: "1"  # a missing d4 fails the tests instead of skipping them

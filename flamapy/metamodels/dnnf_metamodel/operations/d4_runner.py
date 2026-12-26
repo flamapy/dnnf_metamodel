@@ -1,6 +1,7 @@
 import os
 import re
 import tempfile
+from decimal import Decimal
 from typing import Iterable
 
 from flamapy.core.exceptions import FlamaException
@@ -37,4 +38,5 @@ def d4_model_count(dimacs_path: str) -> int:
     match = _COUNT_LINE.search(output)
     if match is None:
         raise FlamaException(f'Could not parse a model count from d4 output:\n{output}')
-    return int(match.group(1))
+    # int() refuses texts of more than 4,300 digits; Decimal reads any length, exactly.
+    return int(Decimal(match.group(1)))

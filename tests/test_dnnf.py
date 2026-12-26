@@ -303,3 +303,10 @@ def test_an_unknown_feature_in_the_partial_configuration():
     operation.set_partial_configuration(Configuration({'Z': True}))
     with pytest.raises(FlamaException, match='not in the model: Z'):
         operation.execute(FmToDDNNF(_fm(_UVL)).transform())
+
+
+def test_a_count_of_more_digits_than_int_reads(monkeypatch):
+    # Python's int() refuses texts of more than 4,300 digits
+    from flamapy.metamodels.dnnf_metamodel.operations import d4_runner
+    monkeypatch.setattr(d4_runner, 'run_d4', lambda path: f"c done\ns {'1' + '0' * 10_000}7\n")
+    assert d4_runner.d4_model_count('model.cnf') == 10 ** 10_001 + 7
